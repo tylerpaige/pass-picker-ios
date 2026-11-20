@@ -54,7 +54,17 @@ class GeneralSettingsTableViewController: BasicStaticTableViewController {
         return uiSwitch
     }()
 
+    private lazy var alwaysSideBySideSwitch: UISwitch = {
+        let uiSwitch = UISwitch()
+        uiSwitch.onTintColor = Theme.Palette.datumBackground
+        uiSwitch.sizeToFit()
+        uiSwitch.addTarget(self, action: #selector(alwaysSideBySideSwitchAction), for: UIControl.Event.valueChanged)
+        uiSwitch.isOn = Defaults.isAlwaysSideBySideOn
+        return uiSwitch
+    }()
+
     private let autoResizePanesTitle = "Resize Panes on Focus"
+    private let alwaysSideBySideTitle = "Side-by-Side Panes"
     private let suggestionsSection = 2
 
     override func viewDidLoad() {
@@ -68,6 +78,7 @@ class GeneralSettingsTableViewController: BasicStaticTableViewController {
             ],
             [
                 [.title: autoResizePanesTitle, .action: "none"],
+                [.title: alwaysSideBySideTitle, .action: "none"],
             ],
             [
                 [.title: "Clear Saved Suggestions", .action: "none", .accessoryType: UITableViewCell.AccessoryType.none],
@@ -91,6 +102,8 @@ class GeneralSettingsTableViewController: BasicStaticTableViewController {
             cell.accessoryView = enableGPGIDSwitch
         case autoResizePanesTitle:
             cell.accessoryView = autoResizePanesSwitch
+        case alwaysSideBySideTitle:
+            cell.accessoryView = alwaysSideBySideSwitch
         case "Clear Saved Suggestions":
             cell.selectionStyle = .default
         case "AutoCopyOTP".localize():
@@ -105,7 +118,8 @@ class GeneralSettingsTableViewController: BasicStaticTableViewController {
     override func tableView(_: UITableView, titleForFooterInSection section: Int) -> String? {
         if section == 1 {
             return "Switching between the file explorer and the entry makes the one you switch to as large as it can be, "
-                + "and the other as small."
+                + "and the other as small. Side-by-Side Panes puts the file explorer beside the entry "
+                + "even when the screen is narrow, as on an iPhone held upright."
         }
         guard section == suggestionsSection else {
             return nil
@@ -208,6 +222,12 @@ class GeneralSettingsTableViewController: BasicStaticTableViewController {
     @objc
     func autoResizePanesSwitchAction(_: Any?) {
         Defaults.isAutoResizePanesOn = autoResizePanesSwitch.isOn
+    }
+
+    @objc
+    func alwaysSideBySideSwitchAction(_: Any?) {
+        Defaults.isAlwaysSideBySideOn = alwaysSideBySideSwitch.isOn
+        NotificationCenter.default.post(name: .paneLayoutSettingChanged, object: nil)
     }
 
     @objc

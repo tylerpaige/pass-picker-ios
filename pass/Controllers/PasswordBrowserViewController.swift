@@ -3,7 +3,7 @@
 //  pass
 //
 //  Pass Picker's two-pane layout: the folder tree beside the open entry on wide screens,
-//  above it on narrow ones, with a draggable divider between them. The pane without keyboard
+//  above it on narrow ones (unless "Side-by-Side Panes" is on), with a draggable divider between them. The pane without keyboard
 //  focus is dimmed, and ⌥⌘← / ⌥⌘→ move the focus, as in Pass Picker.
 //
 
@@ -25,6 +25,8 @@ class PasswordBrowserViewController: UIViewController {
     private static let minListWidth: CGFloat = 200
     private static let maxListWidth: CGFloat = 560
     private static let minDetailWidth: CGFloat = 260
+    // Side by side on a narrow screen, each pane can shrink to this share of the width instead.
+    private static let narrowMinPaneShare: CGFloat = 0.35
     private static let minListHeight: CGFloat = 160
     private static let minDetailHeight: CGFloat = 180
     private static let paneMargin: CGFloat = 12
@@ -114,6 +116,7 @@ class PasswordBrowserViewController: UIViewController {
         placeholderLabel.font = Theme.mono(14, relativeTo: .footnote)
         placeholderLabel.textColor = Theme.Palette.surfaceMuted
         placeholderLabel.textAlignment = .center
+        placeholderLabel.numberOfLines = 0
         detailPane.addSubview(placeholderLabel)
 
         configureSearchBar()
@@ -151,6 +154,12 @@ class PasswordBrowserViewController: UIViewController {
         let notificationCenter = NotificationCenter.default
         notificationCenter.addObserver(self, selector: #selector(updateHeader), name: .passwordStoreUpdated, object: nil)
         notificationCenter.addObserver(self, selector: #selector(updateHeader), name: .passwordStoreSyncSucceeded, object: nil)
+        notificationCenter.addObserver(self, selector: #selector(paneLayoutSettingChanged), name: .paneLayoutSettingChanged, object: nil)
+    }
+
+    @objc
+    private func paneLayoutSettingChanged() {
+        view.setNeedsLayout()
     }
 
     // Pass Picker's search field: bare light-green text on the chrome, no capsule or magnifier.
@@ -202,7 +211,7 @@ class PasswordBrowserViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let area = view.bounds.inset(by: view.safeAreaInsets)
-        layout = area.width >= Self.sideBySideMinWidth ? .sideBySide : .stacked
+        layout = area.width >= Self.sideBySideMinWidth || Defaults.isAlwaysSideBySideOn ? .sideBySide : .stacked
         divider.isVertical = layout == .sideBySide
         pickerButton.isHidden = layout == .stacked
         updateHeader()
@@ -215,7 +224,7 @@ class PasswordBrowserViewController: UIViewController {
         }
         let settingsWidth = settingsButton.intrinsicContentSize.width
         settingsButton.frame = CGRect(x: area.maxX - Self.paneMargin - settingsWidth, y: area.minY, width: settingsWidth, height: Self.barHeight)
-        placeholderLabel.frame = detailPane.bounds
+        placeholderLabel.frame = detailPane.bounds.insetBy(dx: 16, dy: 0)
         listShield.frame = listPane.frame
         detailShield.frame = detailPane.frame
     }
@@ -252,8 +261,10 @@ class PasswordBrowserViewController: UIViewController {
     private func layoutSideBySide(in area: CGRect) {
         let margin = Self.paneMargin
         let bar = Self.barHeight
-        let maxWidth = min(Self.maxListWidth, area.width - Self.minDetailWidth)
-        let dividerX = area.minX + clamp(area.width * sideBySideFraction, Self.minListWidth, maxWidth)
+        let narrowMinWidth = area.width * Self.narrowMinPaneShare
+        let minListWidth = min(Self.minListWidth, narrowMinWidth)
+        let maxWidth = min(Self.maxListWidth, area.width - min(Self.minDetailWidth, narrowMinWidth))
+        let dividerX = area.minX + clamp(area.width * sideBySideFraction, minListWidth, maxWidth)
         let top = area.minY + bar
         let footerY = footerY(in: area)
 
@@ -287,7 +298,17 @@ class PasswordBrowserViewController: UIViewController {
     }
 
     // Delete on the left; Edit and New on the right, as in Pass Picker.
+    // A pane too narrow for the shortcut hints drops them.
     private func layoutFooter(in frame: CGRect) {
+        let titles = [(deleteButton, "Delete", "cmd+d"), (editButton, "Edit", "cmd+e"), (newButton, "New", "cmd+n")]
+        for (button, title, shortcut) in titles {
+            button.setTitle("\(title) (\(shortcut))", for: .normal)
+        }
+        if titles.reduce(24, { $0 + $1.0.intrinsicContentSize.width }) > frame.width {
+            for (button, title, _) in titles {
+                button.setTitle(title, for: .normal)
+            }
+        }
         let deleteWidth = deleteButton.intrinsicContentSize.width
         let editWidth = editButton.intrinsicContentSize.width
         let newWidth = newButton.intrinsicContentSize.width

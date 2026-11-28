@@ -17,4 +17,5 @@ public extension Notification.Name {
 
     static let passwordDetailDisplaySettingChanged = Notification.Name("passwordDetailDisplaySettingChanged")
     static let paneLayoutSettingChanged = Notification.Name("paneLayoutSettingChanged")
+    static let pgpKeySettingChanged = Notification.Name("pgpKeySettingChanged")
 }

@@ -221,6 +221,7 @@ class EncryptionSettingsTableViewController: UITableViewController {
             PGPAgent.shared.uninitKeys()
             Defaults.pgpKeySource = nil
             self.tableView.reloadData()
+            NotificationCenter.default.post(name: .pgpKeySettingChanged, object: nil)
         }
         present(alert, animated: true)
     }
@@ -239,6 +240,7 @@ class EncryptionSettingsTableViewController: UITableViewController {
     private func toggleYubiKey() {
         Defaults.isYubiKeyEnabled = yubiKeySwitch.isOn
         tableView.reloadData()
+        NotificationCenter.default.post(name: .pgpKeySettingChanged, object: nil)
     }
 
     // MARK: - Importing
@@ -266,6 +268,7 @@ class EncryptionSettingsTableViewController: UITableViewController {
                 try PGPAgent.shared.initKeys()
                 DispatchQueue.main.async {
                     self.tableView.reloadData()
+                    NotificationCenter.default.post(name: .pgpKeySettingChanged, object: nil)
                     SVProgressHUD.showSuccess(withStatus: "Success".localize())
                     SVProgressHUD.dismiss(withDelay: 1)
                     keyImporter.doAfterImport()

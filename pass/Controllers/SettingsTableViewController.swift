@@ -28,6 +28,8 @@ class SettingsTableViewController: UITableViewController, UITabBarControllerDele
     override func viewDidLoad() {
         super.viewDidLoad()
         NotificationCenter.default.addObserver(self, selector: #selector(actOnPasswordStoreErasedNotification), name: .passwordStoreErased, object: nil)
+        // On iPad this list stays visible beside the Encryption panel, so viewWillAppear won't refresh it.
+        NotificationCenter.default.addObserver(self, selector: #selector(actOnPGPKeySettingChangedNotification), name: .pgpKeySettingChanged, object: nil)
         passwordRepositoryTableViewCell.detailTextLabel?.text = Defaults.gitURL.host
         // The PGP key lives in the Encryption panel; this row opens it.
         pgpKeyTableViewCell.textLabel?.text = "Encryption"
@@ -60,6 +62,11 @@ class SettingsTableViewController: UITableViewController, UITabBarControllerDele
     }
 
     @objc
+    func actOnPGPKeySettingChangedNotification() {
+        setPGPKeyTableViewCellDetailText()
+    }
+
+    @objc
     func actOnPasswordStoreErasedNotification() {
         setPGPKeyTableViewCellDetailText()
         setPasswordRepositoryTableViewCellDetailText()
@@ -81,7 +88,9 @@ class SettingsTableViewController: UITableViewController, UITabBarControllerDele
         let cell = tableView.cellForRow(at: indexPath)
 
         if cell == pgpKeyTableViewCell {
-            navigationController?.pushViewController(EncryptionSettingsTableViewController(), animated: true)
+            // Shown as the split view's detail, like the storyboard's showDetail rows, so it opens in the
+            // right column on iPad.
+            showDetailViewController(UINavigationController(rootViewController: EncryptionSettingsTableViewController()), sender: self)
         } else if cell == eraseDataTableViewCell {
             confirmEraseData()
         }

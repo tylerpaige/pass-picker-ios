@@ -212,7 +212,12 @@ class PasswordBrowserViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let area = view.bounds.inset(by: view.safeAreaInsets)
+        var area = view.bounds.inset(by: view.safeAreaInsets)
+        // In an iPad window the top row is centered on the close/minimize/full-screen controls.
+        if let controlsMidY = windowControlsMidY {
+            let barTop = max(area.minY, controlsMidY - Self.barHeight / 2)
+            area = area.divided(atDistance: barTop - area.minY, from: .minYEdge).remainder
+        }
         layout = area.width >= Self.sideBySideMinWidth || Defaults.isAlwaysSideBySideOn ? .sideBySide : .stacked
         divider.isVertical = layout == .sideBySide
         pickerButton.isHidden = layout == .stacked
@@ -231,6 +236,24 @@ class PasswordBrowserViewController: UIViewController {
         detailShield.frame = detailPane.frame
     }
 
+    /// Left edge of the safe area once it steps around the window controls in the top corner.
+    private var windowControlsClearMinX: CGFloat {
+        if #available(iOS 26.0, *) {
+            return view.layoutGuide(for: .safeArea(cornerAdaptation: .horizontal)).layoutFrame.minX
+        }
+        return view.safeAreaInsets.left
+    }
+
+    /// Vertical middle of the window controls, or nil when there are none (full screen, iPhone): they
+    /// fill the band the safe area gives up when it steps below them.
+    private var windowControlsMidY: CGFloat? {
+        guard #available(iOS 26.0, *), windowControlsClearMinX > view.safeAreaInsets.left else {
+            return nil
+        }
+        let belowControls = view.layoutGuide(for: .safeArea(cornerAdaptation: .vertical)).layoutFrame.minY
+        return (view.safeAreaInsets.top + belowControls) / 2
+    }
+
     /// Bottom of the footer row: clear of the home indicator without doubling its inset.
     private func footerY(in area: CGRect) -> CGFloat {
         min(area.maxY, view.bounds.maxY - 8) - Self.barHeight
@@ -241,9 +264,12 @@ class PasswordBrowserViewController: UIViewController {
         let margin = Self.paneMargin
         let bar = Self.barHeight
         let width = area.width - 2 * margin
-        titleButton.frame = CGRect(x: area.minX + margin, y: area.minY, width: width - settingsButton.intrinsicContentSize.width - 12, height: bar)
+        // In an iPad window the title sits beside the close/minimize/full-screen controls.
+        let titleX = max(area.minX, windowControlsClearMinX) + margin
+        let titleWidth = area.maxX - margin - settingsButton.intrinsicContentSize.width - 12 - titleX
+        titleButton.frame = CGRect(x: titleX, y: area.minY, width: titleWidth, height: bar)
         searchBar.frame = CGRect(x: area.minX + margin, y: titleButton.frame.maxY, width: width, height: bar)
-        alignSearchText(to: titleButton.frame.minX)
+        alignSearchText(to: area.minX + margin)
         layoutClearSearchButton(rightEdge: settingsButton.frame.maxX)
 
         let listTop = searchBar.frame.maxY + 4

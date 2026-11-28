@@ -28,8 +28,45 @@ class CredentialProvider {
         }
 
         decryptPassword(in: viewController, with: recordIdentifier) { password in
+            self.saveOneTimeCodeIdentity(for: password, at: recordIdentifier)
             self.extensionContext.completeRequest(withSelectedCredential: .from(password))
             self.afterDecryption(password)
+        }
+    }
+
+    /// Fills a one-time code field with the current code of the entry at the given path.
+    func oneTimeCode(with passwordPath: String, persist: Bool = false) {
+        decryptPassword(in: viewController, with: passwordPath) { password in
+            guard let code = password.currentOtp else {
+                let alert = UIAlertController(title: "No One-Time Code", message: "\(password.name) has no OTP set up.", preferredStyle: .alert)
+                alert.addAction(UIAlertAction.ok())
+                self.viewController.present(alert, animated: true)
+                return
+            }
+            if persist {
+                self.saveOneTimeCodeIdentity(for: password, at: passwordPath)
+            }
+            if #available(iOS 18.0, *) {
+                self.extensionContext.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: code))
+            }
+        }
+    }
+
+    /// Once an entry with an OTP fills a site, AutoFill can offer its codes there too.
+    private func saveOneTimeCodeIdentity(for password: Password, at passwordPath: String) {
+        guard #available(iOS 18.0, *), password.currentOtp != nil, let identifier else {
+            return
+        }
+        let identity = ASOneTimeCodeCredentialIdentity(
+            serviceIdentifier: identifier,
+            label: Self.suggestionLabel(for: passwordPath),
+            recordIdentifier: passwordPath
+        )
+        ASCredentialIdentityStore.shared.getState { state in
+            guard state.isEnabled else {
+                return
+            }
+            ASCredentialIdentityStore.shared.saveCredentialIdentities([identity]) { _, _ in }
         }
     }
 
@@ -58,6 +95,7 @@ class CredentialProvider {
                     }
                 }
             }
+            self.saveOneTimeCodeIdentity(for: password, at: passwordPath)
             self.extensionContext.completeRequest(withSelectedCredential: .from(password))
             self.afterDecryption(password)
         }

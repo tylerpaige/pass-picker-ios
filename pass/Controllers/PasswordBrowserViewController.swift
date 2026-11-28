@@ -169,6 +169,8 @@ class PasswordBrowserViewController: UIViewController {
         searchBar.backgroundImage = UIImage()
         searchBar.setSearchFieldBackgroundImage(UIImage(), for: .normal)
         searchBar.returnKeyType = .done
+        // Return works on an empty field too, moving the focus to the first row.
+        searchBar.enablesReturnKeyAutomatically = false
         searchBar.tintColor = color
 
         let field = searchBar.searchTextField

@@ -17,8 +17,17 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
     private lazy var passwordsViewController: PasswordsViewController = (children.first as! UINavigationController).viewControllers.first as! PasswordsViewController
 
     private lazy var credentialProvider: CredentialProvider = { [unowned self] in
-        CredentialProvider(viewController: self, extensionContext: extensionContext, afterDecryption: NotificationCenterDispatcher.showOTPNotification)
+        CredentialProvider(viewController: self, extensionContext: extensionContext) { password in
+            // AutoFill offers the code itself from iOS 18, so the notification is only needed to copy it.
+            if #available(iOS 18.0, *), !Defaults.autoCopyOTP {
+                return
+            }
+            NotificationCenterDispatcher.showOTPNotification(password: password)
+        }
     }()
+
+    /// Whether the list was opened to pick an entry's one-time code rather than its password.
+    private var isPickingOneTimeCode = false
 
     private lazy var passwordsTableEntries = PasswordStore.shared.fetchPasswordEntityCoreData(withDir: false)
         .map(PasswordTableEntry.init)
@@ -48,6 +57,50 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
         }
     }
 
+    @available(iOS 18.0, *)
+    override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
+        isPickingOneTimeCode = true
+        prepareCredentialList(for: serviceIdentifiers)
+    }
+
+    @available(iOS 17.0, *)
+    override func provideCredentialWithoutUserInteraction(for credentialRequest: ASCredentialRequest) {
+        if let identity = credentialRequest.credentialIdentity as? ASPasswordCredentialIdentity {
+            provideCredentialWithoutUserInteraction(for: identity)
+            return
+        }
+        guard #available(iOS 18.0, *), let identity = credentialRequest.credentialIdentity as? ASOneTimeCodeCredentialIdentity,
+              let recordIdentifier = identity.recordIdentifier else {
+            extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.credentialIdentityNotFound.rawValue))
+            return
+        }
+        credentialProvider.identifier = identity.serviceIdentifier
+        if !PasscodeLock.shared.hasPasscode, !PGPPassphraseMemory.hasExpired {
+            credentialProvider.oneTimeCode(with: recordIdentifier)
+        } else {
+            extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.userInteractionRequired.rawValue))
+        }
+    }
+
+    @available(iOS 17.0, *)
+    override func prepareInterfaceToProvideCredential(for credentialRequest: ASCredentialRequest) {
+        if let identity = credentialRequest.credentialIdentity as? ASPasswordCredentialIdentity {
+            prepareInterfaceToProvideCredential(for: identity)
+            return
+        }
+        guard #available(iOS 18.0, *), let identity = credentialRequest.credentialIdentity as? ASOneTimeCodeCredentialIdentity,
+              let recordIdentifier = identity.recordIdentifier else {
+            extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.credentialIdentityNotFound.rawValue))
+            return
+        }
+        passcodelock.presentPasscodeLockIfNeeded(self) {
+            self.view.isHidden = true
+        } after: { [unowned self] in
+            credentialProvider.identifier = identity.serviceIdentifier
+            credentialProvider.oneTimeCode(with: recordIdentifier)
+        }
+    }
+
     override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
         credentialProvider.identifier = credentialIdentity.serviceIdentifier
         if !PasscodeLock.shared.hasPasscode, !PGPPassphraseMemory.hasExpired {
@@ -73,6 +126,10 @@ class CredentialProviderViewController: ASCredentialProviderViewController {
 
 extension CredentialProviderViewController: PasswordSelectionDelegate {
     func selected(password: PasswordTableEntry) {
+        if isPickingOneTimeCode {
+            credentialProvider.oneTimeCode(with: password.passwordEntity.path, persist: true)
+            return
+        }
         credentialProvider.persistAndProvideCredentials(with: password.passwordEntity.path)
     }
 }

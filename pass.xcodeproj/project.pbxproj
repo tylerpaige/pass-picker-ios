@@ -105,6 +105,7 @@
 		30FD2F78214D9E0E005E0A92 /* ParserTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30FD2F77214D9E0E005E0A92 /* ParserTest.swift */; };
 		39612C4A4A969DF7F43E2677 /* PasswordTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EDEED50FB4B10029AA74260 /* PasswordTree.swift */; };
 		3A952A70466BF7532ECD9652 /* Toast.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8887C44D35C6444BB6B11780 /* Toast.swift */; };
+		A77E1D0A2F3B4C5D6E7F8091 /* AttributesGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77E1D0B2F3B4C5D6E7F8091 /* AttributesGridView.swift */; };
 		3CC560D266E7857065AD7E32 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2D9ECF1BE3309C0B74E9E28 /* Theme.swift */; };
 		50163FBFC1D86A26AF0D468C /* iAWriterMonoS-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 81FE372E519A6DA8D8AE5928 /* iAWriterMonoS-Bold.ttf */; };
 		556EC3D322335C5F00934F9C /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 30BF5ECA21EA8FB5000E4154 /* Localizable.strings */; };
@@ -458,6 +459,7 @@
 		7EDEED50FB4B10029AA74260 /* PasswordTree.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PasswordTree.swift; sourceTree = "<group>"; };
 		81FE372E519A6DA8D8AE5928 /* iAWriterMonoS-Bold.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "iAWriterMonoS-Bold.ttf"; sourceTree = "<group>"; };
 		8887C44D35C6444BB6B11780 /* Toast.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Toast.swift; sourceTree = "<group>"; };
+		A77E1D0B2F3B4C5D6E7F8091 /* AttributesGridView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AttributesGridView.swift; sourceTree = "<group>"; };
 		8A4716682F5EF56900C7A64D /* AppKeychainTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppKeychainTest.swift; sourceTree = "<group>"; };
 		8A47166F2F5EF7A900C7A64D /* PersistenceControllerTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistenceControllerTest.swift; sourceTree = "<group>"; };
 		8A4756A22F6374B700131B6D /* PersistenceController+UnitTestHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PersistenceController+UnitTestHelpers.swift"; sourceTree = "<group>"; };
@@ -1123,6 +1125,7 @@
 				30C25DD621F4834D00BB27BB /* UICodeHighlightingLabel.swift */,
 				30C25DD521F4834D00BB27BB /* UILocalizedLabel.swift */,
 				8887C44D35C6444BB6B11780 /* Toast.swift */,
+				A77E1D0B2F3B4C5D6E7F8091 /* AttributesGridView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -1858,6 +1861,7 @@
 				8DE1ADEAFFEBAADC1FBD1F33 /* SceneDelegate.swift in Sources */,
 				AC7CFD2F34B161E5EB3EB598 /* EncryptionSettingsTableViewController.swift in Sources */,
 				3A952A70466BF7532ECD9652 /* Toast.swift in Sources */,
+				A77E1D0A2F3B4C5D6E7F8091 /* AttributesGridView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

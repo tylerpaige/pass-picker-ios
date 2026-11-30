@@ -20,11 +20,25 @@ class LabelTableViewCell: UITableViewCell {
     @IBOutlet var titleLabel: UILabel!
 
     private enum CellType {
-        case password, URL, HOTP, other
+        case password, secret, URL, HOTP, other
     }
 
     private var type = CellType.other
-    private var isReveal = false
+    /// Whether a secret field shows its value. The table keeps it, so set it before `cellData`.
+    var isReveal = false
+    /// A field whose key ends in "!": masked like the password. Set it before `cellData`.
+    var isSecretField = false
+    /// Called when the field is revealed or concealed.
+    var onRevealChange: ((Bool) -> Void)?
+    /// Called when an item of a list value is tapped.
+    var onItemTap: ((Int) -> Void)?
+
+    /// The highlighted item of a list value, while the field has keyboard focus.
+    var selectedItem: Int? {
+        didSet {
+            updateItemHighlights()
+        }
+    }
 
     weak var delegatePasswordTableView: PasswordDetailTableViewController?
 
@@ -34,23 +48,10 @@ class LabelTableViewCell: UITableViewCell {
     private let ruleView = UIView()
     private let datumView = UIView()
     private let buttonStack = UIStackView()
+    // The value: the content label, or a list's items.
+    private let valueStack = UIStackView()
+    private var itemHighlights = [UIView]()
     private var ruleHeightConstraint: NSLayoutConstraint!
-    private var titleTopConstraint: NSLayoutConstraint!
-    private var datumTopConstraint: NSLayoutConstraint!
-    private var datumBottomConstraint: NSLayoutConstraint!
-    private var contentTopConstraint: NSLayoutConstraint!
-    private var contentBottomConstraint: NSLayoutConstraint!
-
-    /// Bulleted-list items sit close together, with the list's title only above the first.
-    var listPosition = (isItem: false, continuesList: false, listContinues: false) {
-        didSet {
-            titleTopConstraint.constant = listPosition.continuesList ? 0 : 18
-            datumTopConstraint.constant = listPosition.continuesList ? 0 : 10
-            datumBottomConstraint.constant = listPosition.listContinues ? -6 : -18
-            contentTopConstraint.constant = listPosition.isItem ? 7 : 12
-            contentBottomConstraint.constant = listPosition.isItem ? -7 : -12
-        }
-    }
 
     var showsRuleAbove = true {
         didSet {
@@ -75,6 +76,9 @@ class LabelTableViewCell: UITableViewCell {
         datumView.layer.cornerRadius = 12
         buttonStack.axis = .horizontal
         buttonStack.spacing = 4
+        // A list's items sit 4pt apart.
+        valueStack.axis = .vertical
+        valueStack.spacing = 4
 
         // Replace the nib layout with the field block layout, keeping UIKit's margin guide constraints.
         let nibLabels: [UIView] = [titleLabel, contentLabel]
@@ -86,42 +90,38 @@ class LabelTableViewCell: UITableViewCell {
             view.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(view)
         }
-        for view in [contentLabel!, buttonStack] {
+        for view in [valueStack, buttonStack] {
             view.translatesAutoresizingMaskIntoConstraints = false
             datumView.addSubview(view)
         }
-        contentLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        contentLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        valueStack.addArrangedSubview(contentLabel)
+        valueStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        valueStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         buttonStack.setContentHuggingPriority(.required, for: .horizontal)
         buttonStack.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let margins = contentView.layoutMarginsGuide
         ruleHeightConstraint = ruleView.heightAnchor.constraint(equalToConstant: 6)
-        titleTopConstraint = titleLabel.topAnchor.constraint(equalTo: ruleView.bottomAnchor, constant: 18)
-        datumTopConstraint = datumView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 10)
-        datumBottomConstraint = datumView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -18)
-        contentTopConstraint = contentLabel.topAnchor.constraint(equalTo: datumView.topAnchor, constant: 12)
-        contentBottomConstraint = contentLabel.bottomAnchor.constraint(equalTo: datumView.bottomAnchor, constant: -12)
         NSLayoutConstraint.activate([
             ruleView.topAnchor.constraint(equalTo: contentView.topAnchor),
             ruleView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             ruleView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             ruleHeightConstraint,
 
-            titleTopConstraint,
+            titleLabel.topAnchor.constraint(equalTo: ruleView.bottomAnchor, constant: 18),
             titleLabel.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
             titleLabel.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
 
-            datumTopConstraint,
+            datumView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 10),
             datumView.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
             datumView.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-            datumBottomConstraint,
+            datumView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -18),
 
-            contentTopConstraint,
-            contentBottomConstraint,
-            contentLabel.leadingAnchor.constraint(equalTo: datumView.leadingAnchor, constant: 16),
-            contentLabel.trailingAnchor.constraint(equalTo: buttonStack.leadingAnchor, constant: -8),
-            contentLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 21),
+            valueStack.topAnchor.constraint(equalTo: datumView.topAnchor, constant: 12),
+            valueStack.bottomAnchor.constraint(equalTo: datumView.bottomAnchor, constant: -12),
+            valueStack.leadingAnchor.constraint(equalTo: datumView.leadingAnchor, constant: 16),
+            valueStack.trailingAnchor.constraint(equalTo: buttonStack.leadingAnchor, constant: -8),
+            valueStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 21),
 
             buttonStack.trailingAnchor.constraint(equalTo: datumView.trailingAnchor, constant: -10),
             buttonStack.centerYAnchor.constraint(equalTo: datumView.centerYAnchor),
@@ -130,47 +130,119 @@ class LabelTableViewCell: UITableViewCell {
 
     var cellData: LabelTableViewCellData? {
         didSet {
-            guard let title = cellData?.title, let content = cellData?.content else {
+            guard let title = cellData?.title else {
                 type = .other
                 return
             }
             titleLabel.text = title
             if title.caseInsensitiveCompare("password") == .orderedSame {
                 type = .password
-                contentLabel.font = Theme.mono(17)
-                if isReveal {
-                    contentLabel.attributedText = Theme.attributedPassword(content, textColor: Theme.Palette.datumText, font: contentLabel.font)
-                } else {
-                    if content.isEmpty {
-                        contentLabel.text = ""
-                    } else {
-                        contentLabel.text = Globals.passwordDots
-                    }
-                }
             } else if title.caseInsensitiveCompare("HmacBased".localize()) == .orderedSame {
                 type = .HOTP
-                if isReveal {
-                    contentLabel.text = content
-                } else {
-                    contentLabel.text = Globals.oneTimePasswordDots
-                }
-                contentLabel.font = Theme.mono(17)
+            } else if isSecretField {
+                type = .secret
             } else if title.lowercased().contains("url") {
                 type = .URL
-                contentLabel.text = content
-                contentLabel.font = Theme.mono(17)
             } else {
-                // default
                 type = .other
-                contentLabel.text = content
-                contentLabel.font = Theme.mono(17)
             }
+            showContent()
             updateButtons()
         }
     }
 
+    /// The items of a list value the user can see.
+    var visibleItems: [String]? {
+        guard let content = cellData?.content, !isSecret || isReveal else {
+            return nil
+        }
+        return Attribute.listItems(content)
+    }
+
+    private func showContent() {
+        let content = cellData?.content ?? ""
+        contentLabel.font = Theme.mono(17)
+        contentLabel.textColor = Theme.Palette.datumText
+        valueStack.arrangedSubviews.filter { $0 !== contentLabel }.forEach { $0.removeFromSuperview() }
+        itemHighlights = []
+        contentLabel.isHidden = false
+        if isSecret, !isReveal {
+            if type == .HOTP {
+                contentLabel.text = Globals.oneTimePasswordDots
+            } else {
+                contentLabel.text = content.isEmpty ? "" : Globals.passwordDots
+            }
+        } else if let items = visibleItems {
+            contentLabel.isHidden = true
+            for (index, item) in items.enumerated() {
+                valueStack.addArrangedSubview(makeItemRow(item, index: index))
+            }
+            updateItemHighlights()
+        } else if type == .password || type == .secret {
+            contentLabel.attributedText = Theme.attributedPassword(content, textColor: Theme.Palette.datumText, font: contentLabel.font)
+        } else {
+            contentLabel.text = content
+        }
+        passwordDisplayButton?.setTitle(isReveal ? "◉" : "◎", for: .normal)
+    }
+
+    // A bullet, then the item; the selected one is highlighted a little past its text, as in Pass Picker.
+    private func makeItemRow(_ item: String, index: Int) -> UIView {
+        let bullet = UILabel()
+        bullet.text = "•"
+        bullet.font = contentLabel.font
+        bullet.textColor = Theme.Palette.datumText.withAlphaComponent(0.5)
+        bullet.setContentHuggingPriority(.required, for: .horizontal)
+        bullet.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let label = UILabel()
+        label.text = item
+        label.font = contentLabel.font
+        label.textColor = Theme.Palette.datumText
+        label.numberOfLines = 0
+        let line = UIStackView(arrangedSubviews: [bullet, label])
+        line.spacing = 8
+        line.alignment = .firstBaseline
+
+        let highlight = UIView()
+        highlight.layer.cornerRadius = 4
+        highlight.isUserInteractionEnabled = false
+        itemHighlights.append(highlight)
+
+        let row = UIView()
+        for view in [highlight, line] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            line.topAnchor.constraint(equalTo: row.topAnchor),
+            line.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+            line.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            line.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            highlight.topAnchor.constraint(equalTo: row.topAnchor),
+            highlight.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+            highlight.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: -8),
+            highlight.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: 8),
+        ])
+        row.tag = index
+        row.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapItem)))
+        return row
+    }
+
+    @objc
+    private func tapItem(_ recognizer: UITapGestureRecognizer) {
+        if let index = recognizer.view?.tag {
+            onItemTap?(index)
+        }
+    }
+
+    private func updateItemHighlights() {
+        for (index, highlight) in itemHighlights.enumerated() {
+            highlight.backgroundColor = index == selectedItem ? Theme.Palette.datumText.withAlphaComponent(0.15) : .clear
+        }
+    }
+
     var isSecret: Bool {
-        type == .password || type == .HOTP
+        type == .password || type == .secret || type == .HOTP
     }
 
     // UIKit clears subview backgrounds on selection; keep the rule and pill visible when a field is keyboard-focused.
@@ -187,6 +259,7 @@ class LabelTableViewCell: UITableViewCell {
     private func restoreFieldColors() {
         ruleView.backgroundColor = Theme.Palette.fieldRule
         datumView.backgroundColor = Theme.Palette.datumBackground
+        updateItemHighlights()
     }
 
     /// The long-press menu for this field.
@@ -216,30 +289,16 @@ class LabelTableViewCell: UITableViewCell {
 
     @objc
     func revealPassword(_: Any?) {
-        let plainPassword = cellData?.content ?? ""
-        if type == .password {
-            contentLabel.attributedText = Theme.attributedPassword(plainPassword, textColor: Theme.Palette.datumText, font: contentLabel.font)
-        } else {
-            contentLabel.text = plainPassword
-        }
         isReveal = true
-        passwordDisplayButton?.setTitle("◉", for: .normal)
+        showContent()
+        onRevealChange?(true)
     }
 
     @objc
     func concealPassword(_: Any?) {
-        if type == .password {
-            if cellData?.content.isEmpty == false {
-                contentLabel.text = Globals.passwordDots
-                contentLabel.textColor = Theme.Palette.datumText
-            } else {
-                contentLabel.text = ""
-            }
-        } else {
-            contentLabel.text = Globals.oneTimePasswordDots
-        }
         isReveal = false
-        passwordDisplayButton?.setTitle("◎", for: .normal)
+        showContent()
+        onRevealChange?(false)
     }
 
     @objc
@@ -281,7 +340,7 @@ class LabelTableViewCell: UITableViewCell {
         passwordDisplayButton = nil
 
         switch type {
-        case .password:
+        case .password, .secret:
             if let content = cellData?.content, !content.isEmpty {
                 passwordDisplayButton = makeGlyphButton(isReveal ? "◉" : "◎", action: #selector(reversePasswordDisplay))
             }

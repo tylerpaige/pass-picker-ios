@@ -48,17 +48,15 @@ class PasswordEditorTableViewController: UITableViewController {
         password == nil ? 1 : 2
     }
 
-    private var additionsSection: Int {
-        passwordSection + 1
-    }
-
     private var generatorOpen = false
     private var generatorLength = Defaults.passwordGeneratorLength
     private var generatorSpecialCharacters = Defaults.passwordGeneratorSpecialCharacters
 
     var nameCell: TextFieldTableViewCell?
     var fillPasswordCell: FillPasswordTableViewCell?
-    var additionsCell: TextViewTableViewCell?
+    private var attributes = [Attribute]()
+    private var attributesGrid: AttributesGridView?
+    private var attributesCell: UITableViewCell?
     private var deletePasswordCell: UITableViewCell?
     private var scanQRCodeCell: UITableViewCell?
     private lazy var lengthLabel = UILabel()
@@ -85,7 +83,8 @@ class PasswordEditorTableViewController: UITableViewController {
         if plainText.isEmpty, let currentPassword = password?.password {
             plainText = currentPassword
         }
-        if let additionsString = additionsCell?.getContent(), !additionsString.isEmpty {
+        let additionsString = Attribute.serialize(attributes)
+        if !additionsString.isEmpty {
             plainText.append("\n")
             plainText.append(additionsString)
         }
@@ -131,7 +130,6 @@ class PasswordEditorTableViewController: UITableViewController {
         }
 
         tableView.register(UINib(nibName: "TextFieldTableViewCell", bundle: nil), forCellReuseIdentifier: "textFieldCell")
-        tableView.register(UINib(nibName: "TextViewTableViewCell", bundle: nil), forCellReuseIdentifier: "textViewCell")
         tableView.register(UINib(nibName: "FillPasswordTableViewCell", bundle: nil), forCellReuseIdentifier: "fillPasswordCell")
         tableView.register(UINib(nibName: "SliderTableViewCell", bundle: nil), forCellReuseIdentifier: "sliderCell")
         tableView.register(UINib(nibName: "SwitchTableViewCell", bundle: nil), forCellReuseIdentifier: "switchCell")
@@ -146,13 +144,14 @@ class PasswordEditorTableViewController: UITableViewController {
                 [.type: PasswordEditorCellType.generatorSettingsCell],
             ],
             [
-                [.type: PasswordEditorCellType.additionsCell, .title: "Additions".localize(), .content: password?.additionsPlainText ?? ""],
+                [.type: PasswordEditorCellType.additionsCell],
             ],
             [
                 [.type: PasswordEditorCellType.scanQRCodeCell],
             ],
         ]
 
+        attributes = Attribute.parse(password?.additionsPlainText ?? "")
         sectionHeaderTitles = ["Name".localize(), "New Password", "Additions".localize(), nil]
         if let currentPassword = password?.password {
             tableData.insert([[.type: PasswordEditorCellType.currentPasswordCell, .content: currentPassword]], at: 1)
@@ -184,8 +183,15 @@ class PasswordEditorTableViewController: UITableViewController {
             fillPasswordCell?.contentTextField.delegate = self
             fillPasswordCell?.passwordTextColor = mode.text
             fillPasswordCell?.setContent(content: cellData[PasswordEditorCellKey.content] as? String)
-            // The accordion below holds the generator settings; 🔄 stays.
+            // The accordion below holds the generator settings; copy and regenerate sit inside the input.
             fillPasswordCell?.settingButton.isHidden = true
+            fillPasswordCell?.generateButton.isHidden = true
+            fillPasswordCell?.contentTextField.clearButtonMode = .never
+            fillPasswordCell?.contentTextField.rightView = insetButtons([
+                newPasswordCopyButton,
+                makeInsetButton("\u{21BB}", label: "Regenerate password", action: #selector(regeneratePassword)),
+            ])
+            fillPasswordCell?.contentTextField.rightViewMode = .always
             if password != nil {
                 fillPasswordCell?.contentTextField.attributedPlaceholder = NSAttributedString(
                     string: "blank keeps the current password",
@@ -200,13 +206,7 @@ class PasswordEditorTableViewController: UITableViewController {
         case .generatorSettingsCell:
             return generatorSettingsCell()
         case .additionsCell:
-            additionsCell = tableView.dequeueReusableCell(withIdentifier: "textViewCell", for: indexPath) as? TextViewTableViewCell
-            additionsCell?.contentTextView.delegate = self
-            additionsCell?.setContent(content: cellData[PasswordEditorCellKey.content] as? String)
-            additionsCell?.contentTextView.textColor = mode.text
-            // The field grows with its content instead of scrolling inside the form.
-            additionsCell?.contentTextView.isScrollEnabled = false
-            return additionsCell!
+            return attributesCell ?? makeAttributesCell()
         case .deletePasswordCell:
             return deletePasswordCell!
         case .scanQRCodeCell:
@@ -232,12 +232,6 @@ class PasswordEditorTableViewController: UITableViewController {
             styleInput(cell.contentTextField)
             cell.generateButton.tintColor = mode.label
             cell.settingButton.tintColor = mode.label
-        case let cell as TextViewTableViewCell:
-            cell.contentTextView.font = Theme.mono(17)
-            cell.contentTextView.backgroundColor = mode.input
-            cell.contentTextView.layer.cornerRadius = 12
-            cell.contentTextView.textContainerInset = UIEdgeInsets(top: 12, left: 11, bottom: 12, right: 11)
-            cell.contentTextView.tintColor = mode.text
         case let cell as SliderTableViewCell:
             cell.titleLabel.font = Theme.mono(13, relativeTo: .footnote)
             cell.titleLabel.textColor = mode.label
@@ -273,6 +267,94 @@ class PasswordEditorTableViewController: UITableViewController {
             height.identifier = "datumHeight"
             height.isActive = true
         }
+    }
+
+    // MARK: - Attributes
+
+    // Pass Picker's key/value grid; it grows with its content.
+    private func makeAttributesCell() -> UITableViewCell {
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        cell.selectionStyle = .none
+        let grid = AttributesGridView(attributes: attributes, mode: mode)
+        grid.onChange = { [weak self] attributes in
+            self?.attributes = attributes
+        }
+        grid.onExitUp = { [weak self] in
+            self?.fillPasswordCell?.contentTextField.becomeFirstResponder()
+        }
+        grid.onLayoutChange = { [weak self] in
+            guard let tableView = self?.tableView, tableView.window != nil else {
+                return
+            }
+            UIView.performWithoutAnimation {
+                tableView.beginUpdates()
+                tableView.endUpdates()
+            }
+        }
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.addSubview(grid)
+        let margins = cell.contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: margins.topAnchor),
+            grid.bottomAnchor.constraint(equalTo: margins.bottomAnchor),
+            grid.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            grid.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+        ])
+        attributesGrid = grid
+        attributesCell = cell
+        return cell
+    }
+
+    // MARK: - Copy and regenerate buttons
+
+    private lazy var currentPasswordCopyButton = makeInsetButton("\u{29C9}", label: "Copy current password", action: #selector(copyCurrentPassword))
+    private lazy var newPasswordCopyButton = makeInsetButton("\u{29C9}", label: "Copy new password", action: #selector(copyNewPassword))
+
+    // A glyph button inside an input, as in Pass Picker.
+    private func makeInsetButton(_ glyph: String, label: String, action: Selector) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(glyph, for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 16)
+        button.tintColor = mode.text.withAlphaComponent(0.7)
+        button.accessibilityLabel = label
+        button.addTarget(self, action: action, for: .touchUpInside)
+        return button
+    }
+
+    /// Square buttons 16pt apart, 6pt in from the input's edges.
+    private func insetButtons(_ buttons: [UIButton]) -> UIView {
+        let side: CGFloat = 33
+        let spacing: CGFloat = 16
+        let width = CGFloat(buttons.count) * side + CGFloat(buttons.count - 1) * spacing
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: width + 8 + 6, height: side))
+        for (index, button) in buttons.enumerated() {
+            button.frame = CGRect(x: 8 + CGFloat(index) * (side + spacing), y: 0, width: side, height: side)
+            container.addSubview(button)
+        }
+        return container
+    }
+
+    private func copyPassword(_ text: String?, flashing button: UIButton) {
+        SecurePasteboard.shared.copy(textToCopy: text)
+        button.setTitle("\u{2713}", for: .normal)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            button.setTitle("\u{29C9}", for: .normal)
+        }
+    }
+
+    @objc
+    private func copyCurrentPassword() {
+        copyPassword(password?.password, flashing: currentPasswordCopyButton)
+    }
+
+    @objc
+    private func copyNewPassword() {
+        copyPassword(fillPasswordCell?.getContent(), flashing: newPasswordCopyButton)
+    }
+
+    @objc
+    private func regeneratePassword() {
+        generateAndCopyPassword()
     }
 
     private func makeButtonCell(title: String, textColor: UIColor, fill: UIColor?, action: Selector) -> UITableViewCell {
@@ -462,11 +544,13 @@ class PasswordEditorTableViewController: UITableViewController {
         let label = UILabel()
         label.attributedText = Theme.attributedPassword(currentPassword, textColor: mode.text, font: Theme.mono(17))
         label.lineBreakMode = .byTruncatingTail
-        for view in [datum, label] {
+        let copyButton = currentPasswordCopyButton
+        for view in [datum, label, copyButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
         }
         cell.contentView.addSubview(datum)
         datum.addSubview(label)
+        datum.addSubview(copyButton)
         let margins = cell.contentView.layoutMarginsGuide
         NSLayoutConstraint.activate([
             datum.topAnchor.constraint(equalTo: margins.topAnchor),
@@ -474,8 +558,12 @@ class PasswordEditorTableViewController: UITableViewController {
             datum.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
             datum.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
             label.leadingAnchor.constraint(equalTo: datum.leadingAnchor, constant: 16),
-            label.trailingAnchor.constraint(equalTo: datum.trailingAnchor, constant: -16),
+            label.trailingAnchor.constraint(equalTo: copyButton.leadingAnchor, constant: -8),
             label.centerYAnchor.constraint(equalTo: datum.centerYAnchor),
+            copyButton.topAnchor.constraint(equalTo: datum.topAnchor, constant: 6),
+            copyButton.bottomAnchor.constraint(equalTo: datum.bottomAnchor, constant: -6),
+            copyButton.trailingAnchor.constraint(equalTo: datum.trailingAnchor, constant: -6),
+            copyButton.widthAnchor.constraint(equalTo: copyButton.heightAnchor),
         ])
         return cell
     }
@@ -674,8 +762,7 @@ class PasswordEditorTableViewController: UITableViewController {
         tableView.deselectRow(at: indexPath, animated: true)
         switch tableData[indexPath.section][indexPath.row][PasswordEditorCellKey.type] as? PasswordEditorCellType {
         case .currentPasswordCell:
-            SecurePasteboard.shared.copy(textToCopy: password?.password)
-            Toast.show("copied")
+            copyCurrentPassword()
         case .generatorToggleCell:
             toggleGenerator()
         default:
@@ -695,17 +782,8 @@ class PasswordEditorTableViewController: UITableViewController {
     }
 
     private func insertScannedOTPFields(_ otpauth: String) {
-        // update tableData
-        var additionsString = ""
-        if let additionsPlainText = (tableData[additionsSection][0][PasswordEditorCellKey.content] as? String)?.trimmed, !additionsPlainText.isEmpty {
-            additionsString = additionsPlainText + "\n" + otpauth
-        } else {
-            additionsString = otpauth
-        }
-        tableData[additionsSection][0][PasswordEditorCellKey.content] = additionsString
-
-        // reload the additions cell
-        additionsCell?.setContent(content: additionsString)
+        attributes.append(Attribute(value: otpauth))
+        attributesGrid?.attributes = attributes
     }
 
     override func prepare(for segue: UIStoryboardSegue, sender _: Any?) {
@@ -855,27 +933,6 @@ extension PasswordEditorTableViewController: UITextFieldDelegate {
     }
 }
 
-// MARK: - UITextViewDelegate
-
-extension PasswordEditorTableViewController: UITextViewDelegate {
-    // update tableData so to make sure reloadData() works correctly
-    func textViewDidChange(_ textView: UITextView) {
-        guard textView == additionsCell?.contentTextView else {
-            return
-        }
-        UIView.performWithoutAnimation {
-            tableView.beginUpdates()
-            tableView.endUpdates()
-        }
-    }
-
-    func textViewDidEndEditing(_ textView: UITextView) {
-        if textView == additionsCell?.contentTextView {
-            tableData[additionsSection][0][PasswordEditorCellKey.content] = additionsCell?.getContent()
-        }
-    }
-}
-
 // MARK: - Hardware keyboard shortcuts
 
 extension PasswordEditorTableViewController {
@@ -897,6 +954,10 @@ extension PasswordEditorTableViewController {
                     .shortcut("\t", action: #selector(applySelectedSuggestion)),
                 ]
             }
+        }
+        // Tab goes on from the new password to the attributes.
+        if fillPasswordCell?.contentTextField.isFirstResponder == true {
+            suggestionCommands.append(.shortcut("\t", action: #selector(focusAttributes)))
         }
         return suggestionCommands + [
             .shortcut(UIKeyCommand.inputEscape, action: #selector(cancelFromKeyboard), title: "Cancel"),
@@ -931,5 +992,22 @@ extension PasswordEditorTableViewController {
     @objc
     private func generateFromKeyboard() {
         generateAndCopyPassword()
+    }
+
+    @objc
+    private func focusAttributes() {
+        attributesGrid?.focusFirstCell()
+    }
+
+    // ⌘C in the new password copies all of it unless some of it is selected.
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(copy(_:)), fillPasswordCell?.contentTextField.isFirstResponder == true {
+            return true
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func copy(_: Any?) {
+        copyNewPassword()
     }
 }

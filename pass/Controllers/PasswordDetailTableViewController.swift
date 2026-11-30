@@ -25,6 +25,10 @@ class PasswordDetailTableViewController: UITableViewController, AlertPresenting 
     var opensEditorWhenReady: EditPasswordTableViewController.Intent?
     private var editorIntent = EditPasswordTableViewController.Intent.edit
     private var oneTimePasswordIndexPath: IndexPath?
+    /// Secret fields showing their value.
+    private var revealed = Set<IndexPath>()
+    /// The selected item within the focused field when its value is a list.
+    private var focusedItem = 0
     private var shouldPopCurrentView = false
     private let passwordStore = PasswordStore.shared
 
@@ -281,6 +285,8 @@ class PasswordDetailTableViewController: UITableViewController, AlertPresenting 
 
     private func setTableData() {
         tableData = [TableSection]()
+        revealed = []
+        focusedItem = 0
 
         // name section
         var section = TableSection(type: .name)
@@ -415,15 +421,18 @@ class PasswordDetailTableViewController: UITableViewController, AlertPresenting 
             cell.delegatePasswordTableView = self
             // The first field sits directly under the title; every later one gets a rule above it.
             cell.showsRuleAbove = !(tableData[sectionIndex].type == .main && rowIndex == 0)
-            // A bulleted list: its title once, then the items as tight pills.
-            let items = tableData[sectionIndex].item
-            let continuesList = tableDataItem.isListItem && rowIndex > 0 && items[rowIndex - 1].isListItem && items[rowIndex - 1].title == titleData
-            let listContinues = tableDataItem.isListItem && rowIndex + 1 < items.count && items[rowIndex + 1].isListItem && items[rowIndex + 1].title == titleData
-            cell.listPosition = (isItem: tableDataItem.isListItem, continuesList: continuesList, listContinues: listContinues)
-            if continuesList {
-                cell.showsRuleAbove = false
+            cell.isSecretField = isSecretAddition(at: indexPath)
+            cell.isReveal = revealed.contains(indexPath)
+            cell.onRevealChange = { [weak self] isReveal in
+                self?.setRevealed(isReveal, at: indexPath)
             }
-            cell.cellData = LabelTableViewCellData(title: continuesList ? "" : titleData, content: contentData)
+            cell.onItemTap = { [weak self] item in
+                self?.becomeFirstResponder()
+                self?.focusField(at: indexPath, item: item)
+                self?.copyField(at: indexPath, item: item)
+            }
+            cell.cellData = LabelTableViewCellData(title: cell.isSecretField ? Attribute.displayKey(titleData) : titleData, content: contentData)
+            cell.selectedItem = tableView.indexPathForSelectedRow == indexPath ? focusedItem : nil
             // Selection shows hardware keyboard focus.
             cell.selectionStyle = .default
             return cell
@@ -508,15 +517,69 @@ class PasswordDetailTableViewController: UITableViewController, AlertPresenting 
         let section = tableData[indexPath.section]
         switch section.type {
         case .addition, .main:
+            focusField(at: indexPath)
             copyField(at: indexPath)
         case .name:
             tableView.deselectRow(at: indexPath, animated: false)
         }
     }
 
-    private func copyField(at indexPath: IndexPath) {
+    /// A field whose key ends in "!".
+    private func isSecretAddition(at indexPath: IndexPath) -> Bool {
+        tableData[indexPath.section].type == .addition && Attribute.isSecretKey(tableData[indexPath.section].item[indexPath.row].title)
+    }
+
+    private func isMasked(at indexPath: IndexPath) -> Bool {
+        let title = tableData[indexPath.section].item[indexPath.row].title
+        let isSecret = isSecretAddition(at: indexPath)
+            || title.caseInsensitiveCompare(Constants.PASSWORD_KEYWORD) == .orderedSame
+            || title.caseInsensitiveCompare("HmacBased".localize()) == .orderedSame
+        return isSecret && !revealed.contains(indexPath)
+    }
+
+    /// The items of a field's value when it's a list the user can see.
+    private func visibleItems(at indexPath: IndexPath) -> [String]? {
+        isMasked(at: indexPath) ? nil : Attribute.listItems(tableData[indexPath.section].item[indexPath.row].content)
+    }
+
+    private func setRevealed(_ isReveal: Bool, at indexPath: IndexPath) {
+        if isReveal {
+            revealed.insert(indexPath)
+        } else {
+            revealed.remove(indexPath)
+        }
+        if indexPath == tableView.indexPathForSelectedRow {
+            focusedItem = 0
+            updateItemHighlights()
+        }
+        // A revealed list is taller.
+        UIView.performWithoutAnimation {
+            tableView.beginUpdates()
+            tableView.endUpdates()
+        }
+    }
+
+    private func focusField(at indexPath: IndexPath, item: Int = 0) {
         tableView.focusRow(at: indexPath)
-        SecurePasteboard.shared.copy(textToCopy: tableData[indexPath.section].item[indexPath.row].content)
+        focusedItem = item
+        updateItemHighlights()
+    }
+
+    private func updateItemHighlights() {
+        let selected = tableView.indexPathForSelectedRow
+        for indexPath in tableView.indexPathsForVisibleRows ?? [] {
+            (tableView.cellForRow(at: indexPath) as? LabelTableViewCell)?.selectedItem = indexPath == selected ? focusedItem : nil
+        }
+    }
+
+    /// Copies a field's value, or one item of a list.
+    private func copyField(at indexPath: IndexPath, item: Int? = nil) {
+        let content = tableData[indexPath.section].item[indexPath.row].content
+        var text = content
+        if let item, let items = visibleItems(at: indexPath), items.indices.contains(item) {
+            text = items[item]
+        }
+        SecurePasteboard.shared.copy(textToCopy: text)
         Toast.show("copied")
     }
 }
@@ -662,9 +725,23 @@ extension PasswordDetailTableViewController {
         guard !fields.isEmpty else {
             return
         }
-        let current = tableView.indexPathForSelectedRow.flatMap(fields.firstIndex(of:))
-        let next = current.map { min(max($0 + offset, 0), fields.count - 1) } ?? 0
-        tableView.focusRow(at: fields[next])
+        guard let selected = tableView.indexPathForSelectedRow, let current = fields.firstIndex(of: selected) else {
+            focusField(at: fields[0])
+            return
+        }
+        // Step through a list's items before moving to the next field.
+        if let items = visibleItems(at: selected), items.indices.contains(focusedItem + offset) {
+            focusedItem += offset
+            updateItemHighlights()
+            return
+        }
+        let next = current + offset
+        guard fields.indices.contains(next) else {
+            return
+        }
+        // Entering a list from below lands on its last item.
+        let nextItems = offset < 0 ? visibleItems(at: fields[next]) : nil
+        focusField(at: fields[next], item: max((nextItems?.count ?? 1) - 1, 0))
     }
 
     @objc
@@ -679,7 +756,9 @@ extension PasswordDetailTableViewController {
 
     @objc
     private func copyFocusedField() {
-        if let indexPath = tableView.indexPathForSelectedRow ?? fieldIndexPaths.first {
+        if let indexPath = tableView.indexPathForSelectedRow {
+            copyField(at: indexPath, item: focusedItem)
+        } else if let indexPath = fieldIndexPaths.first {
             copyField(at: indexPath)
         }
     }
@@ -692,8 +771,12 @@ extension PasswordDetailTableViewController {
             return
         }
         let passwordField = fieldIndexPaths.first { tableData[$0.section].item[$0.row].title.caseInsensitiveCompare(Constants.PASSWORD_KEYWORD) == .orderedSame }
-        if let passwordField, let cell = tableView.cellForRow(at: passwordField) as? LabelTableViewCell {
-            cell.reversePasswordDisplay(nil)
+        if let passwordField {
+            if let cell = tableView.cellForRow(at: passwordField) as? LabelTableViewCell {
+                cell.reversePasswordDisplay(nil)
+            } else {
+                setRevealed(!revealed.contains(passwordField), at: passwordField)
+            }
         }
     }
 

@@ -23,75 +23,117 @@ class Parser {
     }
 
     private func getAdditionFields() -> [AdditionField] {
-        var additions: [AdditionField] = []
         var unknownIndex: UInt = 0
-        var lineNumber = purgedAdditionalLines.startIndex
-        while lineNumber < purgedAdditionalLines.count {
-            let line = purgedAdditionalLines[lineNumber]
+        return Self.attributes(in: additionsSection).map { key, value in
+            if let key {
+                return key => value
+            }
+            unknownIndex += 1
+            return Constants.unknown(unknownIndex) => value
+        }
+    }
+
+    /// The "key: value" lines of the additions. A value continues on the indented lines that follow it,
+    /// which is also how Pass Picker stores multi-line values and lists:
+    ///
+    ///     notes:
+    ///       first line
+    ///       second line
+    ///     tags:
+    ///       - one
+    ///       - two
+    ///
+    /// "key: |" keeps the indented lines' line breaks too, and "key: >" joins them with spaces. Unindented
+    /// "- item" lines under a bare "key:" are a list as well. Lines without a key have a `nil` key.
+    static func attributes(in additions: String) -> [(key: String?, value: String)] {
+        let lines = additions.splitByNewline()
+        var attributes = [(key: String?, value: String)]()
+        var lineNumber = 0
+        while lineNumber < lines.count {
+            let line = lines[lineNumber]
             lineNumber += 1
-            if let listItems = gatherListItems(after: line, startingAt: &lineNumber) {
-                let key = String(line.trimmed.dropLast()).trimmed
-                additions += listItems.map { AdditionField(title: key, content: $0, isListItem: true) }
+            let trimmedLine = line.trimmed
+            guard !trimmedLine.isEmpty else {
                 continue
             }
-            var (key, value) = Self.getKeyValuePair(from: line)
-            if key == nil {
-                unknownIndex += 1
-                key = Constants.unknown(unknownIndex)
-            } else if value == Constants.MULTILINE_WITH_LINE_BREAK_INDICATOR {
-                value = gatherMultilineValue(startingAt: &lineNumber, removingLineBreaks: false)
-            } else if value == Constants.MULTILINE_WITHOUT_LINE_BREAK_INDICATOR {
-                value = gatherMultilineValue(startingAt: &lineNumber, removingLineBreaks: true)
+            var (key, value) = getKeyValuePair(from: line)
+            // A bare "key:" heads a list or a multi-line value.
+            if key == nil, trimmedLine.count > 1, trimmedLine.hasSuffix(":"), !trimmedLine.contains(": ") {
+                key = String(trimmedLine.dropLast()).trimmed
+                value = ""
             }
-            additions.append(key! => value)
+            guard let key else {
+                attributes.append((nil, value))
+                continue
+            }
+            var block = gatherIndentedLines(in: lines, startingAt: &lineNumber)
+            if block == nil, value.isEmpty {
+                block = gatherBulletLines(in: lines, startingAt: &lineNumber)
+            }
+            switch value {
+            case Constants.MULTILINE_WITH_LINE_BREAK_INDICATOR:
+                value = (block ?? []).joined(separator: Constants.MULTILINE_WITH_LINE_BREAK_SEPARATOR).trimmed
+            case Constants.MULTILINE_WITHOUT_LINE_BREAK_INDICATOR:
+                value = (block ?? []).joined(separator: Constants.MULTILINE_WITHOUT_LINE_BREAK_SEPARATOR).trimmed
+            default:
+                if let block {
+                    value = ([value].filter { !$0.isEmpty } + block).joined(separator: "\n").trimmed
+                }
+            }
+            attributes.append((key, value))
         }
-        return additions
+        return attributes
     }
 
-    /// A bulleted list:
-    ///
-    ///     recovery codes:
-    ///     - 4f9a-21c8
-    ///     - 77be-0d13
-    ///
-    /// Returns the items when `line` is a bare "key:" and "- " lines follow it.
-    private func gatherListItems(after line: String, startingAt lineNumber: inout Int) -> [String]? {
-        let header = line.trimmed
-        guard header.count > 1, header.hasSuffix(":"), !header.contains(": ") else {
+    /// The lines indented at least as far as the first one, dedented by that much. Blank lines between
+    /// them are kept.
+    private static func gatherIndentedLines(in lines: [String], startingAt lineNumber: inout Int) -> [String]? {
+        guard let first = lines[lineNumber...].first(where: { !$0.trimmed.isEmpty }) else {
             return nil
         }
-        var items = [String]()
-        while lineNumber < purgedAdditionalLines.count {
-            let bullet = purgedAdditionalLines[lineNumber].trimmed
-            guard bullet.hasPrefix("- ") else {
+        let indent = first.prefix { $0 == Character(Constants.BLANK) }.count
+        guard indent > 0 else {
+            return nil
+        }
+        let initialBlanks = String(repeating: Constants.BLANK, count: indent)
+        var block = [String]()
+        var keptCount = 0
+        var index = lineNumber
+        while index < lines.count {
+            let line = lines[index]
+            if line.trimmed.isEmpty {
+                block.append("")
+            } else if line.starts(with: initialBlanks) {
+                block.append(String(line.dropFirst(indent)))
+                // Trailing blank lines are left out.
+                keptCount = block.count
+                lineNumber = index + 1
+            } else {
                 break
             }
-            items.append(String(bullet.dropFirst(2)).trimmed)
-            lineNumber += 1
+            index += 1
         }
-        return items.isEmpty ? nil : items
+        return Array(block.prefix(keptCount))
     }
 
-    private func gatherMultilineValue(startingAt lineNumber: inout Int, removingLineBreaks: Bool) -> String {
-        var result = ""
-        guard lineNumber < purgedAdditionalLines.count else {
-            return result
+    /// Unindented "- item" lines, as lists were written before they were indented.
+    private static func gatherBulletLines(in lines: [String], startingAt lineNumber: inout Int) -> [String]? {
+        var block = [String]()
+        var index = lineNumber
+        while index < lines.count {
+            let line = lines[index].trimmed
+            if line.isEmpty {
+                index += 1
+                continue
+            }
+            guard Attribute.isListItem(line) else {
+                break
+            }
+            block.append(line)
+            index += 1
+            lineNumber = index
         }
-        // swiftlint:disable:next unused_enumerated
-        let numberInitialBlanks = purgedAdditionalLines[lineNumber].enumerated().first {
-            $1 != Character(Constants.BLANK)
-        }?.0 ?? purgedAdditionalLines[lineNumber].count
-        guard numberInitialBlanks != 0 else {
-            return result
-        }
-        let initialBlanks = String(repeating: Constants.BLANK, count: numberInitialBlanks)
-
-        while lineNumber < purgedAdditionalLines.count, purgedAdditionalLines[lineNumber].starts(with: initialBlanks) {
-            result.append(String(purgedAdditionalLines[lineNumber].dropFirst(numberInitialBlanks)))
-            result.append(Constants.getSeparator(breakingLines: !removingLineBreaks))
-            lineNumber += 1
-        }
-        return result.trimmed
+        return block.isEmpty ? nil : block
     }
 
     /// Split line from password file in to a key-value pair separted by `: `.
@@ -99,7 +141,11 @@ class Parser {
     /// - Parameter line: Line from a password file
     /// - Returns: Pair of two `String`s of which the first one can be 'nil'
     static func getKeyValuePair(from line: String) -> (key: String?, value: String) {
-        let items = line.components(separatedBy: ": ").map { String($0).trimmingCharacters(in: .whitespaces) }
+        // Only the first ": " separates the key; the value may contain more.
+        var items = [line]
+        if let separator = line.range(of: ": ") {
+            items = [line[..<separator.lowerBound], line[separator.upperBound...]].map { String($0).trimmingCharacters(in: .whitespaces) }
+        }
         var key: String?
         var value = ""
         if items.count == 1 || (items[0].isEmpty && items[1].isEmpty) {

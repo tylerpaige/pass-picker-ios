@@ -89,4 +89,49 @@ final class ParserTest: XCTestCase {
             XCTAssertEqual(lineField, [MULTILINE_LINE_START.title => contentWithoutLineBreaks] + additionalFields)
         }
     }
+
+    func testValuesContainingSeparator() {
+        XCTAssert(Parser.getKeyValuePair(from: "key: a: b") == ("key", "a: b"))
+    }
+
+    func testIndentedValuesAndLists() {
+        let fields = Parser(plainText: "" | "notes:" | "  first" | "" | "  second" | "tags:" | "  - one" | "  * two" | "pin!: 1234").additionFields
+        XCTAssertEqual(fields, ["notes" => "first\n\nsecond", "tags" => "- one\n* two", "pin!" => "1234"])
+    }
+
+    func testUnindentedList() {
+        let fields = Parser(plainText: "" | "codes:" | "- a" | "- b" | NOTE_FIELD.asString).additionFields
+        XCTAssertEqual(fields, ["codes" => "- a\n- b", NOTE_FIELD])
+    }
+
+    func testValueContinuedOnIndentedLines() {
+        let fields = Parser(plainText: "" | "note: first" | "  second").additionFields
+        XCTAssertEqual(fields, ["note" => "first\nsecond"])
+    }
+
+    func testAttributesRoundTrip() {
+        let additions = "user: me" | "notes:" | "  first" | "" | "  second" | "tags:" | "  - one" | "  - two" | TOTP_URL | "empty:"
+        let attributes = Attribute.parse(additions)
+        XCTAssertEqual(attributes, [
+            Attribute(key: "user", value: "me"),
+            Attribute(key: "notes", value: "first\n\nsecond"),
+            Attribute(key: "tags", value: "- one\n- two"),
+            Attribute(value: TOTP_URL),
+            Attribute(key: "empty"),
+        ])
+        XCTAssertEqual(Attribute.serialize(attributes), additions)
+    }
+
+    func testListItems() {
+        XCTAssertEqual(Attribute.listItems("- one\n* two\n-"), ["one", "two", ""])
+        XCTAssertNil(Attribute.listItems("- one\ntwo"))
+        XCTAssertNil(Attribute.listItems("-one"))
+    }
+
+    func testSecretKeys() {
+        XCTAssert(Attribute.isSecretKey("pin!"))
+        XCTAssertFalse(Attribute.isSecretKey("!"))
+        XCTAssertEqual(Attribute.displayKey("pin !"), "pin")
+        XCTAssertEqual(Attribute.displayKey("pin"), "pin")
+    }
 }
